@@ -1,0 +1,57 @@
+#!/bin/bash
+@(#SBATCH -d afterok:@CHAINED_JOB_ID@)@
+#SBATCH -A @ALLOCATION@
+#SBATCH -e @RUNDIR@/@SIMULATION_NAME@.err
+#SBATCH -o @RUNDIR@/@SIMULATION_NAME@.out
+#SBATCH --job-name=@SIMULATION_NAME@
+#SBATCH -N @NODES@
+#SBATCH --tasks-per-node=@NUM_GPUS@
+#SBATCH -p @PARTITION@
+#SBATCH -t @WALLTIME@
+#SBATCH --mail-type=ALL
+#SBATCH --mail-user=@EMAIL@
+
+echo "Preparing:"
+set -x              # Output commands
+set -e              # Abort on errors
+cd @RUNDIR@
+
+module purge
+
+module load nvidia/26.9
+module load cuda/13.3
+module load nvpl/26.9
+module load ucc/1.9.0
+module load ucx/1.22.0
+module load openmpi/5.0.11
+module load cmake/4.4.0
+module load xalt/3.2.4
+module load TACC
+
+export OMP_NUM_THREADS=@NUM_THREADS@
+
+echo "Checking:"
+pwd
+hostname
+date
+
+echo "Environment:"
+env | sort > ENVIRONMENT
+echo ${SLURM_NODELIST} > NODES
+
+RESTART="-i @PARFILE@"
+if [ -d parent/rst ]; then
+  restart_files=$(ls -r parent/rst/*.rst)
+  restart_file=(${restart_files[0]})
+  RESTART="-r $restart_file -i @PARFILE@"
+  printf "\nrestarting from $restart_file\n\n"
+else
+  printf "\nstarting from beginning\n\n"
+fi
+
+ibrun @EXECUTABLE@ \
+      --kokkos-map-device-id-by=mpi_rank \
+      -d @RUNDIR@ \
+      -w @WATCHDOG_TIMEOUT_SECONDS@ \
+      -t @TERMINATION_TIME@ \
+      $RESTART
