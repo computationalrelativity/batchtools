@@ -1,0 +1,68 @@
+#!/bin/bash -l
+@(#PBS -W depend=afterok:@CHAINED_JOB_ID@)@
+#PBS -A @ALLOCATION@
+#PBS -q @QUEUE@
+#PBS -N @SIMULATION_NAME@
+#PBS -l select=@NODES@:system=polaris
+#PBS -l place=scatter
+#PBS -l walltime=@WALLTIME@
+#PBS -l filesystems=home:eagle
+#PBS -M @EMAIL@
+#PBS -m abe
+#PBS -k doe
+#PBS -o @RUNDIR@/@SIMULATION_NAME@.out
+#PBS -e @RUNDIR@/@SIMULATION_NAME@.err
+
+echo "Preparing:"
+set -x              # Output commands
+set -e              # Abort on errors
+cd @RUNDIR@
+
+module use /soft/modulefiles
+module swap PrgEnv-nvidia PrgEnv-gnu
+module unload darshan
+module load cuda/13.0
+module load craype-accel-nvidia80
+
+NNODES=@NODES@
+NRANKS=@NUM_GPUS@
+NTOTRANKS=$(( NNODES * NRANKS ))
+
+export MPICH_GPU_SUPPORT_ENABLED=1
+export OMP_NUM_THREADS=1
+
+# Kokkos gives local rank r GPU r; GPU r sits on NUMA domain 3-r (nvidia-smi topo -m).
+CPU_BIND="list:24-31:16-23:8-15:0-7"
+
+echo "Checking:"
+pwd
+hostname
+date
+
+echo "Environment:"
+env | sort > ENVIRONMENT
+cat $PBS_NODEFILE > NODES
+echo "NUM_OF_NODES=${NNODES}  TOTAL_NUM_RANKS=${NTOTRANKS}  RANKS_PER_NODE=${NRANKS}"
+
+if [ -d parent/rst ]; then
+  restart_files=$(ls -r parent/rst/*.rst)
+  restart_file=(${restart_files[0]})
+  restart_line="-r $restart_file -i @PARFILE@"
+  printf "\nrestarting from $restart_file\n\n"
+else
+  restart_line="-i @PARFILE@"
+  printf "\nstarting from beginning\n\n"
+fi
+
+if [ -f ../BATCH/include/eos_akmalpr.d ]; then
+  ln -sf ../BATCH/include/eos_akmalpr.d .
+fi
+
+mpiexec -n ${NTOTRANKS} \
+        --ppn ${NRANKS} \
+        --cpu-bind=$CPU_BIND \
+        @EXECUTABLE@ \
+        -w @WATCHDOG_TIMEOUT_SECONDS@ \
+        -d @RUNDIR@ \
+        -t @TERMINATION_TIME@ \
+        $restart_line
